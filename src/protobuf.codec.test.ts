@@ -46,3 +46,35 @@ describe('ProtobufCodec.decodeReply', () => {
     expect(() => codec.decodeReply(page)).toThrow(/exceeds/);
   });
 });
+
+describe('ProtobufCodec.encodeCommands', () => {
+  const codec = new ProtobufCodec();
+  const binaryData = new TextEncoder().encode(JSON.stringify({ input: 'hello' }));
+
+  test.each(['send', 'rpc', 'publish'] as const)('rejects non-binary %s data', (method) => {
+    const command = {
+      id: 1,
+      [method]: {
+        ...(method === 'rpc' ? { method: 'test' } : {}),
+        ...(method === 'publish' ? { channel: 'test' } : {}),
+        data: { input: 'hello' },
+      },
+    };
+
+    expect(() => codec.encodeCommands([command])).toThrow(TypeError);
+    expect(() => codec.encodeCommands([command])).toThrow(/Uint8Array/);
+  });
+
+  test.each(['send', 'rpc', 'publish'] as const)('accepts Uint8Array %s data', (method) => {
+    const command = {
+      id: 1,
+      [method]: {
+        ...(method === 'rpc' ? { method: 'test' } : {}),
+        ...(method === 'publish' ? { channel: 'test' } : {}),
+        data: binaryData,
+      },
+    };
+
+    expect(codec.encodeCommands([command]).length).toBeGreaterThan(0);
+  });
+});

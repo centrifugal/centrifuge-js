@@ -468,6 +468,8 @@ Provide shim for ReadableStream. Useful when working in environments where Reada
 
 Provide shim for EventSource object. Useful when working in environments where EventSource is not available globally.
 
+In NodeJS with the [eventsource](https://www.npmjs.com/package/eventsource) package use v3 or newer: v2 may lose the first message of the stream on NodeJS >= 26.14.0, so the client does not connect.
+
 #### emulationEndpoint
 
 Which emulation endpoint to use for bidirectional emulation transports. Default is `/emulation`.

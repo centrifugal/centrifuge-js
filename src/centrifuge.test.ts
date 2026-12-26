@@ -17,7 +17,7 @@ import {
 } from './codes';
 
 import WebSocket from 'ws';
-import EventSource from 'eventsource';
+import { EventSource } from 'eventsource';
 import { fetch } from 'undici';
 import { ReadableStream } from 'node:stream/web';
 

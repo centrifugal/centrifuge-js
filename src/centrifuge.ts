@@ -20,7 +20,7 @@ import { JsonCodec, jsonSourceTextSupported } from './json';
 import {
   isFunction, log, startsWith, errorExists,
   backoff, ttlMilliseconds, localStorageItem,
-  hasOffset, toOffset,
+  hasOffset, toOffset, hasOwn,
 } from './utils';
 
 import {
@@ -143,12 +143,17 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
   private _client: null;
   private _session: string;
   private _node: string;
+  // Keyed by channel, look channels up as own keys only (see hasOwn): names like
+  // "constructor" are inherited properties of a plain object.
+  // TODO v6: make it Object.create(null) as the other objects keyed by channel, or a Map,
+  // and drop the "__proto__" error of _checkNewSubscription. subscriptions() returns this
+  // object itself, so in v5 that would break apps calling subscriptions().hasOwnProperty().
   private _subs: Record<string, _BaseSubscription>;
   // Unsubscribes still in progress of subscriptions removed from the client, per channel.
-  private _removedUnsubscribes: Record<string, Promise<void>> = {};
+  private _removedUnsubscribes: Record<string, Promise<void>> = Object.create(null);
   // The offset of the publication being dispatched, per server-side channel, until its
   // handler returned. See _handlePublication and the subs of _constructConnectCommand.
-  private _pendingServerSubOffsets: Record<string, number | null> = {};
+  private _pendingServerSubOffsets: Record<string, number | null> = Object.create(null);
   private _serverSubs: Record<string, serverSubscription>;
   private _commandId: number;
   private _commands: any[];
@@ -206,7 +211,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
     this._session = '';
     this._node = '';
     this._subs = {};
-    this._serverSubs = {};
+    this._serverSubs = Object.create(null);
     this._commandId = 0;
     this._commands = [];
     this._batching = false;
@@ -251,9 +256,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
    * channel subscription in internal registry.
    * */
   newSubscription(channel: string, options?: SubscriptionOptions): Subscription {
-    if (this.getSubscription(channel) !== null) {
-      throw new Error('Subscription to the channel ' + channel + ' already exists');
-    }
+    this._checkNewSubscription(channel);
     const sub = new Subscription(this, channel, options);
     this._subs[channel] = sub;
     return sub;
@@ -266,9 +269,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
    * Experimental. Requires Centrifugo >= v6.8.0. API may change in a backwards-incompatible
    * way in subsequent minor releases. */
   newMapSubscription(channel: string, options?: MapSubscriptionOptions): MapSubscription {
-    if (this.getSubscription(channel) !== null) {
-      throw new Error('Subscription to the channel ' + channel + ' already exists');
-    }
+    this._checkNewSubscription(channel);
     const sub = new _MapSubscription(this, channel, {
       token: options?.token,
       getToken: options?.getToken,
@@ -293,9 +294,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
    * Experimental. Requires Centrifugo >= v6.8.0. API may change in a backwards-incompatible
    * way in subsequent minor releases. */
   newMapClientsSubscription(channel: string, options?: MapSubscriptionOptions): MapSubscription {
-    if (this.getSubscription(channel) !== null) {
-      throw new Error('Subscription to the channel ' + channel + ' already exists');
-    }
+    this._checkNewSubscription(channel);
     const sub = new _MapSubscription(this, channel, {
       token: options?.token,
       getToken: options?.getToken,
@@ -321,9 +320,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
    * Experimental. Requires Centrifugo >= v6.8.0. API may change in a backwards-incompatible
    * way in subsequent minor releases. */
   newMapUsersSubscription(channel: string, options?: MapSubscriptionOptions): MapSubscription {
-    if (this.getSubscription(channel) !== null) {
-      throw new Error('Subscription to the channel ' + channel + ' already exists');
-    }
+    this._checkNewSubscription(channel);
     const sub = new _MapSubscription(this, channel, {
       token: options?.token,
       getToken: options?.getToken,
@@ -349,9 +346,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
    * Experimental. Requires Centrifugo >= v6.8.0. API may change in a backwards-incompatible
    * way in subsequent minor releases. */
   newSharedPollSubscription(channel: string, options?: SharedPollSubscriptionOptions): SharedPollSubscription {
-    if (this.getSubscription(channel) !== null) {
-      throw new Error('Subscription to the channel ' + channel + ' already exists');
-    }
+    this._checkNewSubscription(channel);
     const sub = new _SharedPollSubscription(this, channel, {
       token: options?.token,
       getToken: options?.getToken,
@@ -967,7 +962,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
 
     // fire events for client-side subscriptions.
     for (const channel in this._subs) {
-      if (!this._subs.hasOwnProperty(channel)) {
+      if (!hasOwn(this._subs, channel)) {
         continue;
       }
       const sub = this._subs[channel];
@@ -979,7 +974,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
 
     // fire events for server-side subscriptions, once per subscribed period.
     for (const channel in this._serverSubs) {
-      if (this._serverSubs.hasOwnProperty(channel) && this._serverSubs[channel].subscribed) {
+      if (hasOwn(this._serverSubs, channel) && this._serverSubs[channel].subscribed) {
         this._serverSubs[channel].subscribed = false;
         this.emit('subscribing', { channel: channel });
       }
@@ -1691,10 +1686,10 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
       req.headers = this._config.headers;
     }
 
-    const subs = {};
+    const subs = Object.create(null);
     let hasSubs = false;
     for (const channel in this._serverSubs) {
-      if (this._serverSubs.hasOwnProperty(channel) && this._serverSubs[channel].recoverable) {
+      if (hasOwn(this._serverSubs, channel) && this._serverSubs[channel].recoverable) {
         hasSubs = true;
         const sub = {
           'recover': true
@@ -1973,7 +1968,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
         this._refreshRequired = true;
       }
       for (const channel in this._subs) {
-        if (this._subs.hasOwnProperty(channel)) {
+        if (hasOwn(this._subs, channel)) {
           // @ts-ignore – _invalidateState is internal.
           this._subs[channel]._invalidateState();
         }
@@ -1986,7 +1981,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
       // non-empty — an empty epoch means "any epoch" to the server (see
       // _invalidateState of a subscription).
       for (const channel in this._serverSubs) {
-        if (this._serverSubs.hasOwnProperty(channel)) {
+        if (hasOwn(this._serverSubs, channel)) {
           this._serverSubs[channel].offset = 0;
           this._serverSubs[channel].epoch = '_';
         }
@@ -2294,10 +2289,21 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
     return unsubscribePromise;
   }
 
+  private _checkNewSubscription(channel: string) {
+    if (channel === '__proto__') {
+      // Assigning this key to a plain object sets its prototype instead of adding the key,
+      // so the subscription would never be sent to the server.
+      throw new Error('Channel name __proto__ is not supported');
+    }
+    if (this.getSubscription(channel) !== null) {
+      throw new Error('Subscription to the channel ' + channel + ' already exists');
+    }
+  }
+
   private _getSub(channel: string, id?: number) {
     if (id && id > 0) {
       for (const ch in this._subs) {
-        if (this._subs.hasOwnProperty(ch)) {
+        if (hasOwn(this._subs, ch)) {
           const sub = this._subs[ch];
           // @ts-ignore – we are accessing private property for internal use
           if (sub._id === id) {
@@ -2307,15 +2313,11 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
       }
       return null;
     }
-    const sub = this._subs[channel];
-    if (!sub) {
-      return null;
-    }
-    return sub;
+    return hasOwn(this._subs, channel) ? this._subs[channel] : null;
   }
 
   private _isServerSub(channel: string): boolean {
-    return this._serverSubs[channel] !== undefined;
+    return hasOwn(this._serverSubs, channel);
   }
 
   // The client-side subscription a push is for. The server allows one subscription
@@ -2334,7 +2336,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
   private _sendSubscribeCommands(): any[] {
     const commands: any[] = [];
     for (const channel in this._subs) {
-      if (!this._subs.hasOwnProperty(channel)) {
+      if (!hasOwn(this._subs, channel)) {
         continue;
       }
       const sub = this._subs[channel];
@@ -2437,7 +2439,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
     // whose subscribed event the app didn't get would hide a gap from it (the
     // next connect recovering from a position after it, recovered=true).
     for (const channel in subs) {
-      if (!subs.hasOwnProperty(channel)) {
+      if (!hasOwn(subs, channel)) {
         continue;
       }
       if (this._transitionSuperseded(transition)) {
@@ -2455,7 +2457,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
     }
 
     for (const channel in subs) {
-      if (!subs.hasOwnProperty(channel)) {
+      if (!hasOwn(subs, channel)) {
         continue;
       }
       const sub = subs[channel];
@@ -2468,10 +2470,10 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
     }
 
     for (const channel in this._serverSubs) {
-      if (!this._serverSubs.hasOwnProperty(channel)) {
+      if (!hasOwn(this._serverSubs, channel)) {
         continue;
       }
-      if (!subs[channel]) {
+      if (!hasOwn(subs, channel)) {
         this.emit('unsubscribed', { channel: channel });
         delete this._serverSubs[channel];
       }

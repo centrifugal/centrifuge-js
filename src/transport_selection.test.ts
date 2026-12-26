@@ -3,7 +3,7 @@ import { TransportName, State } from './types';
 import { FakeCentrifugoServer } from './fakeServer';
 
 import WebSocket from 'ws';
-import EventSource from 'eventsource';
+import { EventSource } from 'eventsource';
 import { fetch } from 'undici';
 import { ReadableStream } from 'node:stream/web';
 

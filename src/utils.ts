@@ -11,6 +11,12 @@ export function isFunction(value) {
   return typeof value === 'function';
 }
 
+/** Whether obj itself has the key, not its prototype.
+ * @internal */
+export function hasOwn(obj: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
 /** @internal */
 export function log(level: string, args) {
   if (globalThis.console) {

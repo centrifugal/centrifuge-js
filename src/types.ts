@@ -150,7 +150,7 @@ export interface Options {
   name: string;
   /** Application version string sent with the connect command for server-side observability. */
   version: string;
-  /** Minimum delay between reconnect attempts in milliseconds. Default: 500. */
+  /** Minimum delay between reconnect attempts in milliseconds. Default: 100. */
   minReconnectDelay: number;
   /** Maximum delay between reconnect attempts in milliseconds. Default: 20000. */
   maxReconnectDelay: number;

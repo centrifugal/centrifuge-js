@@ -438,7 +438,7 @@ Whatever the option, a `bigint` in data the client sends is written as a JSON nu
 
 #### minReconnectDelay
 
-When client disconnected from a server it will automatically try to reconnect using a backoff algorithm with jitter. `minReconnectDelay` option sets minimal interval value in milliseconds before first reconnect attempt. Default is `500` milliseconds.
+When client disconnected from a server it will automatically try to reconnect using a backoff algorithm with jitter. `minReconnectDelay` option sets minimal interval value in milliseconds before first reconnect attempt. Default is `100` milliseconds.
 
 #### maxReconnectDelay
 

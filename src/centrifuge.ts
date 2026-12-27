@@ -78,7 +78,7 @@ const defaults: Options = {
   sockjs: null,
   sockjsOptions: {},
   emulationEndpoint: '/emulation',
-  minReconnectDelay: 500,
+  minReconnectDelay: 100,
   maxReconnectDelay: 20000,
   timeout: 5000,
   maxServerPingDelay: 10000,

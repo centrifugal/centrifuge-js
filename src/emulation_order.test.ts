@@ -246,6 +246,55 @@ describe('command order over emulation', () => {
     expect(trackedAtServer()).toEqual([]);
   });
 
+  // Replaces a removed subscription, whose request is the only pending one, with a
+  // new one of the channel. The server handles every later request before it.
+  const replaceSharedPoll = async (old: any) => {
+    c.removeSharedPollSubscription(old);
+    const sub: any = c.newSharedPollSubscription('poll');
+    sub.subscribe();
+    for (let i = 0; i < 5; i++) {
+      await delay(20);
+      while (server.pending.length > 1) {
+        server.deliver(1);
+      }
+    }
+    return sub;
+  };
+
+  test('a late track of a removed shared poll subscription does not reach a new one', async () => {
+    const old = await sharedPoll();
+    old.track([{ key: 'k1', version: 0 }], 'signature');
+    await waitFor(() => server.pending.length === 1);
+    const sub = await replaceSharedPoll(old);
+
+    await server.deliverAllReversed();
+    await sub.ready(3000);
+    expect([...server.subscribed]).toEqual(['poll']);
+    expect(trackedAtServer()).toEqual([]);
+  });
+
+  test('a late untrack of a removed shared poll subscription does not reach a new one', async () => {
+    const old = await sharedPoll();
+    old.track([{ key: 'k1', version: 0 }], 'signature');
+    await waitFor(() => server.pending.length === 1);
+    server.deliver(0);
+    await delay(20);
+    old.untrack(['k1']);
+    await waitFor(() => server.pending.length === 1);
+    const sub = await replaceSharedPoll(old);
+    sub.track([{ key: 'k1', version: 0 }], 'signature');
+    await delay(20);
+    while (server.pending.length > 1) {
+      server.deliver(1);
+    }
+
+    await server.deliverAllReversed();
+    await sub.ready(3000);
+    await server.deliverAllReversed();
+    expect([...sub.trackedKeys()]).toEqual(['k1']);
+    expect(trackedAtServer()).toEqual(['k1']);
+  });
+
   test('a shared poll request timing out reconnects the client', async () => {
     c.disconnect();
     c = new Centrifuge([{ transport: 'http_stream' as TransportName, endpoint: 'http://localhost:1/connection/http_stream' }], {

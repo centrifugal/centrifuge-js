@@ -24,6 +24,12 @@ export class ProtobufCodec {
   encodeCommands(commands: centrifugal.centrifuge.protocol.ICommand[]): Uint8Array {
     const writer = Writer.create();
     for (const command of commands) {
+      for (const method of ['send', 'rpc', 'publish'] as const) {
+        const request = command[method];
+        if (request?.data !== undefined && !(request.data instanceof Uint8Array)) {
+          throw new TypeError(`Protobuf ${method} data must be a Uint8Array`);
+        }
+      }
       writer.fork();
       Command.encodeDelimited(command, writer);
     }

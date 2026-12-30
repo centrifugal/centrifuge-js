@@ -99,15 +99,18 @@ describe('emulation request failure', () => {
     transport.initialize('json', callbacks(closes), '');
 
     // E.g. a too large request body: only this command is rejected.
+    let refused = 0;
     status = 413;
-    transport.send('{}', 'session', 'node');
+    transport.send('{}', 'session', 'node', () => refused++);
     await delay(10);
     expect(closes).toEqual([]);
+    expect(refused).toBe(1);
 
     status = 404;
-    transport.send('{}', 'session', 'node');
+    transport.send('{}', 'session', 'node', () => refused++);
     await delay(10);
     expect(closes).toHaveLength(1);
+    expect(refused).toBe(1);
   });
 
   test('aborts pending http_stream emulation requests on close', async () => {
@@ -150,15 +153,18 @@ describe('emulation request failure', () => {
     const closes: any[] = [];
     transport.initialize('json', callbacks(closes), '');
 
+    let refused = 0;
     status = 413;
-    transport.send('{}', 'session', 'node');
+    transport.send('{}', 'session', 'node', () => refused++);
     await delay(10);
     expect(closes).toEqual([]);
+    expect(refused).toBe(1);
 
     status = 502;
-    transport.send('{}', 'session', 'node');
+    transport.send('{}', 'session', 'node', () => refused++);
     await delay(10);
     expect(closes).toHaveLength(1);
+    expect(refused).toBe(1);
   });
 
   test('aborts pending sse emulation requests on close', async () => {

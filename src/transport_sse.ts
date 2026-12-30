@@ -1,3 +1,5 @@
+import { refusedStatuses } from './emulation';
+
 /** @internal */
 export class SseTransport {
   endpoint: string;
@@ -90,7 +92,7 @@ export class SseTransport {
     }
   }
 
-  send(data: any, session: string, node: string) {
+  send(data: any, session: string, node: string, onRefused?: () => void) {
     const req = {
       session: session,
       node: node,
@@ -114,11 +116,12 @@ export class SseTransport {
     }
     fetchFunc(this.options.emulationEndpoint, fetchOptions).then(response => {
       // The server has no node of the session (404), e.g. the node was restarted, or
-      // the server or an intermediary failed. Other statuses, e.g. a too large request
-      // body, reject only this command. A session gone from a running node is answered
-      // with 204: its stream ends then.
+      // the server or an intermediary failed. A session gone from a running node is
+      // answered with 204: its stream ends then.
       if (response && (response.status === 404 || response.status >= 500)) {
         this.close();
+      } else if (onRefused && response && refusedStatuses.includes(response.status)) {
+        onRefused();
       }
     }, () => {
       // Aborted because the transport was closed already.

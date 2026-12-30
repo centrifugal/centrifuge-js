@@ -2232,7 +2232,12 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
     const channel = sub.channel;
     const previous = this._removedUnsubscribes[channel];
     // @ts-ignore – we are hiding some symbols from public API autocompletion.
-    const own: Promise<void> = sub._unsubPromise;
+    const unsubPromise: Promise<void> = sub._unsubPromise;
+    // Also its shared poll requests in flight: the server may otherwise apply them
+    // to a new subscription of the channel.
+    // @ts-ignore – we are hiding some symbols from public API autocompletion.
+    const sharedPollQueue: Promise<void> = sub._sharedPollQueue;
+    const own: Promise<void> = Promise.all([unsubPromise, sharedPollQueue]).then(() => undefined);
     const unsubscribed: Promise<void> = previous ? Promise.all([previous, own]).then(() => undefined) : own;
     this._removedUnsubscribes[channel] = unsubscribed;
     unsubscribed.then(() => {
@@ -2243,7 +2248,8 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
   }
 
   // Resolves once a subscription of the channel removed from the client has
-  // unsubscribed (see BaseSubscription._setSubscribing).
+  // unsubscribed and its shared poll requests are done (see
+  // BaseSubscription._setSubscribing).
   // @ts-ignore – this is used by a subscription in subscription.ts.
   private _removedSubscriptionUnsubscribed(channel: string): Promise<void> {
     return this._removedUnsubscribes[channel] || Promise.resolve();

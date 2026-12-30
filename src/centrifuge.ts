@@ -95,6 +95,9 @@ const lateCallTimer = 1000;
 // before failing.
 const lateCallGrace = 1000;
 
+// The server's disconnect code for a connect with an invalid token.
+const invalidTokenCode = 3500;
+
 interface serverSubscription {
   offset: number;
   epoch: string;
@@ -159,6 +162,8 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
   private _commands: any[];
   private _batching: boolean;
   private _refreshRequired: boolean;
+  // The token of the last connect command.
+  private _sentToken = '';
   private _refreshTimeout?: null | ReturnType<typeof setTimeout> = null;
   private _callbacks: Record<number, any>;
   private _token: string;
@@ -1017,7 +1022,11 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
       encoded = this._codec.encodeCommands(commands);
     }
     try {
-      this._transport.send(encoded, this._session, this._node);
+      // An emulation transport learns later that the server refused the request.
+      this._transport.send(encoded, this._session, this._node, () => {
+        this._debug('request with commands refused');
+        this._handleWriteError(commands);
+      });
     } catch (e) {
       this._debug('error writing commands', e);
       this._handleWriteError(commands);
@@ -1432,6 +1441,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
     // it: a newer attempt may have started by then, which must not be torn down.
     const transportId = this._transportId;
     const token = this._token;
+    this._sentToken = token;
     // An exception while handling the reply stops the client (see _dispatchFailed).
     // next() is still called, so replies of a later connection aren't blocked.
     this._call(connectCommand, skipSending).then(resolveCtx => {
@@ -1519,6 +1529,9 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
         return;
       }
       self._token = token;
+      // Kept for the next attempts, also when this one fails before the server saw it:
+      // the server refusing it requires a new one again (see _connectError).
+      self._refreshRequired = false;
       self._debug('connection token refreshed');
       if (self._config.getData) {
         self._getData().then(function (data: any) {
@@ -1997,6 +2010,12 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
     }
     const previousState = this.state;
     const newState = reconnect ? State.Connecting : State.Disconnected;
+    if (code === invalidTokenCode && previousState === State.Connecting &&
+      this._config.getToken !== null && this._token === this._sentToken) {
+      // The server refused the token of the connect: a later connect() gets a new one
+      // instead of trying the same again, unless the app set one meanwhile.
+      this._token = '';
+    }
 
     // Tear everything down before emitting any event: handlers may call connect()
     // or disconnect() synchronously, and nothing below must undo what they start.

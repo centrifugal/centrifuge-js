@@ -1,5 +1,3 @@
-import { refusedStatuses } from './emulation';
-
 /** @internal */
 export class SseTransport {
   endpoint: string;
@@ -7,6 +5,7 @@ export class SseTransport {
   _protocol: string;
   _transport: any;
   _onClose: any;
+  _callbacks: any;
   _abortController: any | null;
 
   constructor(endpoint: string, options: any) {
@@ -15,6 +14,7 @@ export class SseTransport {
     this._protocol = 'json';
     this._transport = null;
     this._onClose = null;
+    this._callbacks = null;
     this._abortController = null;
   }
 
@@ -35,6 +35,7 @@ export class SseTransport {
   }
 
   initialize(_protocol: 'json', callbacks: any, initialData: any) {
+    this._callbacks = callbacks;
     // Aborts pending emulation requests on close.
     if (typeof AbortController !== 'undefined') {
       this._abortController = new AbortController();
@@ -92,7 +93,7 @@ export class SseTransport {
     }
   }
 
-  send(data: any, session: string, node: string, onRefused?: () => void) {
+  send(data: any, session: string, node: string) {
     const req = {
       session: session,
       node: node,
@@ -117,11 +118,14 @@ export class SseTransport {
     fetchFunc(this.options.emulationEndpoint, fetchOptions).then(response => {
       // The server has no node of the session (404), e.g. the node was restarted, or
       // the server or an intermediary failed. A session gone from a running node is
-      // answered with 204: its stream ends then.
+      // answered with 204: its stream ends then. With other statuses the commands end by
+      // their timeout.
       if (response && (response.status === 404 || response.status >= 500)) {
         this.close();
-      } else if (onRefused && response && refusedStatuses.includes(response.status)) {
-        onRefused();
+      } else if (response && response.status === 413) {
+        // Too large: closes as a WebSocket does for a message over the server's limit.
+        // Subscribes sent together would be too large again after a reconnect.
+        this._callbacks.onClose({ code: 1009, reason: '' });
       }
     }, () => {
       // Aborted because the transport was closed already.

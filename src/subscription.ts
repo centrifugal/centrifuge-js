@@ -111,8 +111,6 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
   private _mapFlowOffset: number = 0;
   private _mapFlowEpoch: string | null = null;
   private _mapFlowPositionResets: number = 0;
-  // The server answered a page of the flow: it holds the subscribe in progress.
-  private _mapFlowPageReceived: boolean = false;
   // Publish debounce state (protocol-level, controlled by server)
   protected _debounceMs: number = 0;
   private _debouncePending: Map<string, { data: any; dirty: boolean; timer: ReturnType<typeof setTimeout> }> = new Map();
@@ -721,7 +719,7 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
       return false;
     }
     this._deferredUnsubscribe = null;
-    if (ok || this._mapPageNotSent(error)) {
+    if (ok) {
       // @ts-ignore – we are hiding some symbols from public API autocompletion.
       this._centrifuge._unsubscribe(this).then(deferred.resolve);
       return true;
@@ -732,32 +730,6 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
       this._centrifuge._disconnect(connectingCodes.subscribeTimeout, 'subscribe timeout', true);
     }
     return true;
-  }
-
-  // A page of a map subscribe wasn't sent or was refused after the server answered an
-  // earlier one: the server still holds that subscribe, and would answer a new one
-  // with "already subscribed". So this page is sent again, or an unsubscribe.
-  private _mapPageNotSent(error: any): boolean {
-    return this._mapFlowPageReceived && !!error && error.code === errorCodes.transportWriteError;
-  }
-
-  // Sends a page of a map subscribe again after the resubscribe delay (see
-  // _mapPageNotSent). The subscribe stays in flight meanwhile: an unsubscribe() of the
-  // app sends an unsubscribe. On another connection than the one the page was sent on
-  // (transportId) it starts from the first page.
-  private _scheduleMapPage(send: () => void, transportId: number): void {
-    this._clearResubscribeTimeout();
-    // Cleared when the subscription ends.
-    this._resubscribeTimeout = setTimeout(() => {
-      this._resubscribeTimeout = null;
-      // @ts-ignore – we are hiding some symbols from public API autocompletion.
-      if (transportId === this._centrifuge._transportId) {
-        send();
-        return;
-      }
-      this._inflight = false;
-      this._subscribe();
-    }, this._getResubscribeDelay());
   }
 
   private _isTransportOpen(): boolean {
@@ -1792,15 +1764,11 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
   }
 
   // A timed-out request over emulation may still reach the server after later
-  // ones: whether the keys are tracked is unknown, the client reconnects. Also after
-  // a refused untrack of the current subscription (untrack): the server still tracks
-  // the keys, and nothing retries it.
-  private _sharedPollRequestFailed(error: any, untrack = false) {
-    const failed = error && (error.code === errorCodes.timeout || (untrack && error.code === errorCodes.transportWriteError));
-    if (failed && this._isEmulation()) {
+  // ones: whether the keys are tracked is unknown, the client reconnects.
+  private _sharedPollRequestFailed(error: any) {
+    if (error && error.code === errorCodes.timeout && this._isEmulation()) {
       // @ts-ignore – we are hiding some symbols from public API autocompletion.
-      this._centrifuge._disconnect(connectingCodes.subscribeTimeout,
-        error.code === errorCodes.timeout ? 'shared poll request timeout' : 'shared poll request failed', true);
+      this._centrifuge._disconnect(connectingCodes.subscribeTimeout, 'shared poll request timeout', true);
     }
   }
 
@@ -1812,7 +1780,6 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
         untrack: keys,
       };
       const msg = { 'sub_refresh': req };
-      const generation = this._refreshGeneration;
       // @ts-ignore – we are hiding some symbols from public API autocompletion.
       this._centrifuge._call(msg).then(resolveCtx => {
         if (resolveCtx.next) {
@@ -1823,7 +1790,7 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
         if (rejectCtx.next) {
           rejectCtx.next();
         }
-        this._sharedPollRequestFailed(rejectCtx.error, generation === this._refreshGeneration);
+        this._sharedPollRequestFailed(rejectCtx.error);
         reject(rejectCtx.error);
       });
     }));
@@ -2317,7 +2284,6 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
       this._mapFlowOffset = recovering ? this._offset as number : 0;
       this._mapFlowEpoch = recovering ? this._epoch : null;
       this._mapFlowPositionResets = this._mapPositionResets;
-      this._mapFlowPageReceived = false;
 
       this._mapPhase = MapPhase.State;
       if (recovering) {
@@ -2370,8 +2336,6 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
 
     this._subscribeCallFlow = flow;
     // @ts-ignore – we are hiding some symbols from public API autocompletion.
-    const transportId = this._centrifuge._transportId;
-    // @ts-ignore – we are hiding some symbols from public API autocompletion.
     this._centrifuge._call(cmd).then(resolveCtx => {
       try {
         if (this._settleSubscribeCall(flow, true)) {
@@ -2379,7 +2343,6 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
         }
         // The reply to a page of an earlier flow is outdated.
         if (flow === this._subscribeFlow) {
-          this._mapFlowPageReceived = true;
           this._handleMapStateResponse(flow, resolveCtx.reply.subscribe);
         }
       } catch (err) {
@@ -2396,7 +2359,7 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
           return;
         }
         if (flow === this._subscribeFlow) {
-          this._handleMapSubscribeError(rejectCtx.error, () => this._fetchSnapshot(flow, cursor), transportId);
+          this._handleMapSubscribeError(rejectCtx.error);
         }
       } catch (err) {
         // @ts-ignore – we are hiding some symbols from public API autocompletion.
@@ -2498,8 +2461,6 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
 
     this._subscribeCallFlow = flow;
     // @ts-ignore – we are hiding some symbols from public API autocompletion.
-    const transportId = this._centrifuge._transportId;
-    // @ts-ignore – we are hiding some symbols from public API autocompletion.
     this._centrifuge._call(cmd).then(resolveCtx => {
       try {
         if (this._settleSubscribeCall(flow, true)) {
@@ -2507,7 +2468,6 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
         }
         // The reply to a page of an earlier flow is outdated.
         if (flow === this._subscribeFlow) {
-          this._mapFlowPageReceived = true;
           this._handleMapStreamResponse(flow, resolveCtx.reply.subscribe);
         }
       } catch (err) {
@@ -2524,7 +2484,7 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
           return;
         }
         if (flow === this._subscribeFlow) {
-          this._handleMapSubscribeError(rejectCtx.error, () => this._fetchStream(flow), transportId);
+          this._handleMapSubscribeError(rejectCtx.error);
         }
       } catch (err) {
         // @ts-ignore – we are hiding some symbols from public API autocompletion.
@@ -2794,11 +2754,7 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
   }
 
   /** Handle errors during map subscription process */
-  private _handleMapSubscribeError(error: any, sendPage: () => void, transportId: number): void {
-    if (this._isSubscribing() && this._mapPageNotSent(error)) {
-      this._emitError({ channel: this.channel, type: 'subscribe', error }, () => this._scheduleMapPage(sendPage, transportId));
-      return;
-    }
+  private _handleMapSubscribeError(error: any): void {
     this._inflight = false;
 
     if (!this._isSubscribing()) {

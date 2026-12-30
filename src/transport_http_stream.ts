@@ -1,4 +1,3 @@
-import { refusedStatuses } from './emulation';
 import { LineStreamBuffer, ReplyStreamBuffer } from './stream_buffer';
 
 /** @internal */
@@ -7,12 +6,14 @@ export class HttpStreamTransport {
   options: any;
   _abortController: any | null;
   _protocol: string;
+  _callbacks: any;
 
   constructor(endpoint, options) {
     this.endpoint = endpoint;
     this.options = options;
     this._abortController = null;
     this._protocol = 'json';
+    this._callbacks = null;
   }
 
   name() {
@@ -104,6 +105,7 @@ export class HttpStreamTransport {
 
   initialize(protocol: string, callbacks: any, initialData: any) {
     this._protocol = protocol;
+    this._callbacks = callbacks;
     this._abortController = new AbortController();
     let headers: any;
     let body: any;
@@ -165,7 +167,7 @@ export class HttpStreamTransport {
     }
   }
 
-  send(data: any, session: string, node: string, onRefused?: () => void) {
+  send(data: any, session: string, node: string) {
     let headers: any;
     let body: any;
     const req = {
@@ -199,11 +201,14 @@ export class HttpStreamTransport {
     fetchFunc(this.options.emulationEndpoint, fetchOptions).then(response => {
       // The server has no node of the session (404), e.g. the node was restarted, or
       // the server or an intermediary failed. A session gone from a running node is
-      // answered with 204: its stream ends then.
+      // answered with 204: its stream ends then. With other statuses the commands end by
+      // their timeout.
       if (response && (response.status === 404 || response.status >= 500)) {
         this.close();
-      } else if (onRefused && response && refusedStatuses.includes(response.status)) {
-        onRefused();
+      } else if (response && response.status === 413) {
+        // Too large: closes as a WebSocket does for a message over the server's limit.
+        // Subscribes sent together would be too large again after a reconnect.
+        this._callbacks.onClose({ code: 1009, reason: '' });
       }
     }, () => {
       // The command was not delivered. Close the transport so the client

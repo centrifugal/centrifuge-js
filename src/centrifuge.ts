@@ -1022,11 +1022,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
       encoded = this._codec.encodeCommands(commands);
     }
     try {
-      // An emulation transport learns later that the server refused the request.
-      this._transport.send(encoded, this._session, this._node, () => {
-        this._debug('request with commands refused');
-        this._handleWriteError(commands);
-      });
+      this._transport.send(encoded, this._session, this._node);
     } catch (e) {
       this._debug('error writing commands', e);
       this._handleWriteError(commands);
@@ -1530,7 +1526,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
       }
       self._token = token;
       // Kept for the next attempts, also when this one fails before the server saw it:
-      // the server refusing it requires a new one again (see _connectError).
+      // the server refusing it as expired requires a new one again (see _connectError).
       self._refreshRequired = false;
       self._debug('connection token refreshed');
       if (self._config.getData) {

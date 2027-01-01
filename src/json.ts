@@ -84,10 +84,22 @@ export class JsonCodec {
     return commands.map(c => stringify(c)).join('\n');
   }
 
-  decodeReplies(data: string): any[] {
-    // Empty lines carry nothing, e.g. newlines an intermediary sends to keep a
-    // stream alive: they are skipped instead of failing to parse.
-    return data.split('\n').filter(r => r.trim() !== '').map(r => this.parse(r));
+  // Adds to replies one by one: when it throws, those before the undecodable data are
+  // there.
+  decodeReplies(data: string, replies: any[] = []): any[] {
+    for (const line of data.split('\n')) {
+      // Empty lines carry nothing, e.g. newlines an intermediary sends to keep a
+      // stream alive: they are skipped instead of failing to parse.
+      if (line.trim() === '') {
+        continue;
+      }
+      const reply = this.parse(line);
+      if (typeof reply !== 'object' || reply === null) {
+        throw new Error('reply is not an object');
+      }
+      replies.push(reply);
+    }
+    return replies;
   }
 
   applyDeltaIfNeeded(pub: any, prevValue: any) {

@@ -65,9 +65,8 @@ export class HttpStreamTransport {
                     );
                   }
                 } catch (error) {
-                  // @ts-ignore - improve later.
-                  eventTarget.dispatchEvent(new Event('error', { detail: error }));
-                  eventTarget.dispatchEvent(new Event('close'));
+                  self._abortController.abort();
+                  self._callbacks.onBadData(error);
                   controller.close();
                   return;
                 }

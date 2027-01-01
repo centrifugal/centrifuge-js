@@ -183,6 +183,11 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
   private _disconnects: number;
   private _abortedTransportId: number;
   private _reconnectAttemptsResetPending: boolean;
+  // Connections in a row that ended with data that can't be decoded.
+  private _badDataAttempts: number;
+  // The transport that brought such data: nothing after it counts, its close either.
+  private _badDataTransportId: number;
+  private _connectedAt: number;
 
   private _debugEnabled: boolean;
   private _config: Options;
@@ -239,6 +244,9 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
     this._disconnects = 0;
     this._abortedTransportId = 0;
     this._reconnectAttemptsResetPending = false;
+    this._badDataAttempts = 0;
+    this._badDataTransportId = -1;
+    this._connectedAt = 0;
 
     this._config = { ...defaults, ...options };
     this._configure();
@@ -478,6 +486,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
     // Throws for a configuration no retry can fix, before the state changes.
     this._validateTransportConfig();
     this._reconnectAttempts = 0;
+    this._badDataAttempts = 0;
     this._startConnecting();
   }
 
@@ -1324,6 +1333,9 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
           self._debug('close callback from non-actual transport');
           return;
         }
+        if (self._badDataTransportId === transportId) {
+          return;
+        }
         if (!dispatched && (transport.emulation() || transport.name() === 'webtransport')) {
           // A stream may end in the same task as the data read before it, e.g. the
           // server's disconnect push written before it closes the connection: that
@@ -1402,6 +1414,12 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
           return;
         }
         self._dataReceived(data, transportId);
+      },
+      // From transports that decode replies themselves.
+      onBadData: function (e) {
+        if (self._transportId == transportId) {
+          self._badDataReceived(e, transportId);
+        }
       }
     };
 
@@ -1790,23 +1808,12 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
   }
 
   private _dataReceived(data, transportId: number = this._transportId) {
-    let replies: any[];
+    const replies: any[] = [];
+    let badData: any = null;
     try {
-      replies = this._codec.decodeReplies(data);
+      this._codec.decodeReplies(data, replies);
     } catch (e) {
-      // Not Centrifugo data, e.g. an HTML page from a captive portal or a
-      // misconfigured proxy. Close the transport so the client reconnects,
-      // instead of throwing from the transport callback.
-      this._debug('error decoding received data', e);
-      // Tear the connection down at once, as the close callback of the transport
-      // would: the data read with this, e.g. the next lines of an http_stream chunk,
-      // must not be dispatched, and the close callback comes later, or never for a
-      // transport whose close() throws.
-      if (this._emulation && !this._transportWasOpen) {
-        this._advanceTransportIndex();
-      }
-      this._disconnect(connectingCodes.transportClosed, 'transport closed', true);
-      return;
+      badData = e;
     }
     // Only data from the server proves the connection alive: not e.g. blank keep-alive
     // lines an intermediary writes.
@@ -1820,6 +1827,54 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
     this._dispatchPromise = this._dispatchPromise.then(() => new Promise<void>(resolve => {
       this._dispatchSynchronized(replies, resolve, transportId);
     }));
+    if (badData !== null) {
+      this._badDataReceived(badData, transportId);
+    }
+  }
+
+  // Not Centrifugo data, e.g. an HTML page from a captive portal or a misconfigured
+  // proxy, which goes away: the application is told and the client reconnects. Skipping
+  // the data could lose a message without anyone knowing. The replies before it are
+  // dispatched first. The connection is torn down here, so that the data read with this,
+  // e.g. the next lines of an http_stream chunk, is not dispatched, and because the
+  // close callback comes later, or never for a transport whose close() throws.
+  private _badDataReceived(err: any, transportId: number) {
+    this._debug('error decoding received data', err);
+    this._badDataTransportId = transportId;
+    this._dispatchPromise = this._dispatchPromise.then(() => {
+      if (this._transportId !== transportId) {
+        return;
+      }
+      if (this._emulation && !this._transportWasOpen) {
+        this._advanceTransportIndex();
+      }
+      // The teardown rejects a connect command pending on it: not a connect error too.
+      this._abortedTransportId = transportId;
+      this.emit('error', {
+        type: 'transport',
+        error: {
+          code: errorCodes.transportClosed,
+          message: `error decoding received data: ${errorMessage(err)}`
+        }
+      });
+      // Unless the handler disconnected.
+      if (this._transportId === transportId) {
+        this._disconnect(connectingCodes.transportClosed, 'bad data', true, true);
+      }
+    });
+  }
+
+  // A faulty server can send undecodable data after every connect, which alone starts
+  // the reconnect delay from the minimum: it grows while connections keep ending this
+  // way. Called when an established connection ends.
+  private _countBadData(badData: boolean) {
+    if (!badData || Date.now() - this._connectedAt > this._config.maxReconnectDelay) {
+      this._badDataAttempts = 0;
+    }
+    if (badData) {
+      this._reconnectAttempts = Math.max(this._reconnectAttempts, this._badDataAttempts);
+      this._badDataAttempts++;
+    }
   }
 
   private _dispatchSynchronized(replies: any[], finishDispatch: any, transportId: number) {
@@ -1960,7 +2015,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
     }
   }
 
-  private _disconnect(code: number, reason: string, reconnect: boolean) {
+  private _disconnect(code: number, reason: string, reconnect: boolean, badData = false) {
     if (code === disconnectedCodes.stateInvalidated) {
       // State invalidated: clear connection token (forcing a fresh one via
       // getToken on reconnect) and invalidate all subscription state. Done here
@@ -2005,6 +2060,9 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
       return;
     }
     const previousState = this.state;
+    if (previousState === State.Connected) {
+      this._countBadData(badData);
+    }
     const newState = reconnect ? State.Connecting : State.Disconnected;
     if (code === invalidTokenCode && previousState === State.Connecting &&
       this._config.getToken !== null && this._token === this._sentToken) {
@@ -2384,6 +2442,7 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
   private _connectResponse(result: any) {
     this._transportIsOpen = true;
     this._transportWasOpen = true;
+    this._connectedAt = Date.now();
     if (this._transport !== null && this._transport.emulation()) {
       // A connect reply over an emulation transport proves only the stream. Commands
       // go through the emulation endpoint, which may keep failing and close the

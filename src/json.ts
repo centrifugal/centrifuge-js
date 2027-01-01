@@ -58,6 +58,33 @@ function stringify(value: any): string {
   }
 }
 
+const replyMessages = ['error', 'push', 'connect', 'subscribe', 'unsubscribe', 'publish', 'presence',
+  'presence_stats', 'history', 'ping', 'rpc', 'refresh', 'sub_refresh'];
+const pushMessages = ['pub', 'join', 'leave', 'unsubscribe', 'message', 'subscribe', 'connect', 'disconnect', 'refresh'];
+
+function checkObject(name: string, value: any, messages: string[]) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error(`${name} is not an object`);
+  }
+  for (const field of messages) {
+    const message = value[field];
+    if (message !== undefined && message !== null && (typeof message !== 'object' || Array.isArray(message))) {
+      throw new Error(`${field} is not an object`);
+    }
+  }
+}
+
+// JSON of another application, e.g. {"error":"login required"} of a proxy, parses too.
+function checkReply(reply: any) {
+  checkObject('reply', reply, replyMessages);
+  if (reply.id !== undefined && typeof reply.id !== 'number') {
+    throw new Error('id is not a number');
+  }
+  if (reply.push) {
+    checkObject('push', reply.push, pushMessages);
+  }
+}
+
 /** @internal */
 export class JsonCodec {
   private readonly _bigIntegers: boolean;
@@ -94,9 +121,7 @@ export class JsonCodec {
         continue;
       }
       const reply = this.parse(line);
-      if (typeof reply !== 'object' || reply === null) {
-        throw new Error('reply is not an object');
-      }
+      checkReply(reply);
       replies.push(reply);
     }
     return replies;

@@ -73,7 +73,7 @@ describe('Codec benchmark (Protobuf vs JSON)', () => {
     const codec = new JsonCodec();
     let encoded: string;
     let decoded: any;
-    const encodedReplies = JSON.stringify(replies);
+    const encodedReplies = replies.map(r => JSON.stringify(r)).join('\n');
 
     it(`encodeCommands – ${N} runs`, () => {
       const { totalMs, avgMicro } = runNIterations(N, () => {

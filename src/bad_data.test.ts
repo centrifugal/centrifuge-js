@@ -42,7 +42,11 @@ describe('undecodable data', () => {
   const connectedAgain = () => new Promise<void>(resolve => c.once('connected', () => resolve()));
   const sendRaw = (data: string) => (server as any).current.send(data);
 
-  test.each([['a page', page], ['JSON that is not an object', '1']])(
+  test.each([
+    ['a page', page], ['a number', '1'], ['an array', '[]'], ['a wrong id', '{"id":"x"}'],
+    ['a wrong error', '{"id":1,"error":"login"}'], ['a wrong push', '{"push":"login"}'],
+    ['a wrong publication', '{"push":{"channel":"ch","pub":1}}'],
+  ])(
     'on an established connection: %s', async (_, data) => {
       create(1, 10);
       c.connect();
@@ -102,6 +106,10 @@ describe('undecodable data', () => {
     // About 50 or more with a delay that doesn't grow.
     expect(connects).toBeGreaterThanOrEqual(2);
     expect(connects).toBeLessThanOrEqual(20);
+  });
+
+  test('a text frame with the protobuf protocol', () => {
+    expect(() => new ProtobufCodec().decodeReplies(page as any)).toThrow('unexpected text frame');
   });
 
   test('decoded by the http_stream transport itself', async () => {

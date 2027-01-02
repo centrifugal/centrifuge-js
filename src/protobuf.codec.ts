@@ -39,8 +39,15 @@ export class ProtobufCodec {
     return writer.finish();
   }
 
-  decodeReplies(data: ArrayBuffer | Uint8Array): centrifugal.centrifuge.protocol.Reply[] {
-    const replies: centrifugal.centrifuge.protocol.Reply[] = [];
+  // As decodeReplies of JsonCodec.
+  decodeReplies(
+    data: ArrayBuffer | Uint8Array,
+    replies: centrifugal.centrifuge.protocol.Reply[] = []
+  ): centrifugal.centrifuge.protocol.Reply[] {
+    if (typeof data === 'string') {
+      // new Uint8Array() of it would be empty.
+      throw new Error('unexpected text frame');
+    }
     const reader = Reader.create(new Uint8Array(data));
     while (reader.pos < reader.len) {
       const reply = Reply.decodeDelimited(reader);

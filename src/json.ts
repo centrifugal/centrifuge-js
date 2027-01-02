@@ -58,6 +58,33 @@ function stringify(value: any): string {
   }
 }
 
+const replyMessages = ['error', 'push', 'connect', 'subscribe', 'unsubscribe', 'publish', 'presence',
+  'presence_stats', 'history', 'ping', 'rpc', 'refresh', 'sub_refresh'];
+const pushMessages = ['pub', 'join', 'leave', 'unsubscribe', 'message', 'subscribe', 'connect', 'disconnect', 'refresh'];
+
+function checkObject(name: string, value: any, messages: string[]) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error(`${name} is not an object`);
+  }
+  for (const field of messages) {
+    const message = value[field];
+    if (message !== undefined && message !== null && (typeof message !== 'object' || Array.isArray(message))) {
+      throw new Error(`${field} is not an object`);
+    }
+  }
+}
+
+// JSON of another application, e.g. {"error":"login required"} of a proxy, parses too.
+function checkReply(reply: any) {
+  checkObject('reply', reply, replyMessages);
+  if (reply.id !== undefined && typeof reply.id !== 'number') {
+    throw new Error('id is not a number');
+  }
+  if (reply.push) {
+    checkObject('push', reply.push, pushMessages);
+  }
+}
+
 /** @internal */
 export class JsonCodec {
   private readonly _bigIntegers: boolean;
@@ -84,10 +111,20 @@ export class JsonCodec {
     return commands.map(c => stringify(c)).join('\n');
   }
 
-  decodeReplies(data: string): any[] {
-    // Empty lines carry nothing, e.g. newlines an intermediary sends to keep a
-    // stream alive: they are skipped instead of failing to parse.
-    return data.split('\n').filter(r => r.trim() !== '').map(r => this.parse(r));
+  // Adds to replies one by one: when it throws, those before the undecodable data are
+  // there.
+  decodeReplies(data: string, replies: any[] = []): any[] {
+    for (const line of data.split('\n')) {
+      // Empty lines carry nothing, e.g. newlines an intermediary sends to keep a
+      // stream alive: they are skipped instead of failing to parse.
+      if (line.trim() === '') {
+        continue;
+      }
+      const reply = this.parse(line);
+      checkReply(reply);
+      replies.push(reply);
+    }
+    return replies;
   }
 
   applyDeltaIfNeeded(pub: any, prevValue: any) {

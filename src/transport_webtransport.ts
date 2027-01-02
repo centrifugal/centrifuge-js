@@ -7,6 +7,7 @@ export class WebtransportTransport {
   private _writer: any;
   private endpoint: string;
   private options: any;
+  private _callbacks: any;
   _protocol: string;
 
   constructor(endpoint: string, options: any) {
@@ -15,6 +16,7 @@ export class WebtransportTransport {
     this._transport = null;
     this._stream = null;
     this._writer = null;
+    this._callbacks = null;
     this._protocol = 'json';
   }
 
@@ -47,6 +49,7 @@ export class WebtransportTransport {
     }
 
     this._protocol = protocol;
+    this._callbacks = callbacks;
     const eventTarget = new EventTarget();
 
     this._transport = new this.options.webtransport(url.toString());
@@ -105,10 +108,15 @@ export class WebtransportTransport {
             jsonStreamBuf.push(value, line => eventTarget.dispatchEvent(new MessageEvent('message', { data: line })));
           } else {
             protoStreamBuf.push(value);
-            protoStreamBuf.drain(
-              data => this.options.decoder.decodeReply(data),
-              reply => eventTarget.dispatchEvent(new MessageEvent('message', { data: reply })),
-            );
+            try {
+              protoStreamBuf.drain(
+                data => this.options.decoder.decodeReply(data),
+                reply => eventTarget.dispatchEvent(new MessageEvent('message', { data: reply })),
+              );
+            } catch (e) {
+              this._callbacks.onBadData(e);
+              return;
+            }
           }
         }
         if (done) {

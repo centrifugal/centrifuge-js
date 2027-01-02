@@ -554,8 +554,13 @@ export class BaseSubscription extends (EventEmitter as new () => TypedEventEmitt
       // After a recovery the server replies with the position recovered from: each
       // recovered publication delivered below moves it. A map subscription differs:
       // its live reply carries the top of the stream (see _handleMapLiveResponse).
-      this._offset = toOffset(result.offset);
-      this._epoch = result.epoch || '';
+      // A reply with neither an offset nor an epoch has no position: the server knows
+      // no stream of the channel, e.g. its broker read from a replica that lags behind.
+      // It doesn't replace the position known already.
+      if (hasOffset(result.offset) || result.epoch || this._offset === null) {
+        this._offset = toOffset(result.offset);
+        this._epoch = result.epoch || '';
+      }
     } else {
       // A channel the server doesn't recover is no channel to recover from. Without
       // this, a subscription given a position by `since` or getState keeps asking to

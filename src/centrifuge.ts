@@ -2526,9 +2526,13 @@ export class Centrifuge extends (EventEmitter as new () => TypedEventEmitter<Cli
         continue;
       }
       const sub = subs[channel];
+      const offset = toOffset(sub.offset);
+      // A reply without a position keeps the one known already, as for client-side
+      // subscriptions (see Subscription._setSubscribed).
+      const known = !offset && !sub.epoch && this._isServerSub(channel) ? this._serverSubs[channel] : null;
       this._serverSubs[channel] = {
-        'offset': toOffset(sub.offset),
-        'epoch': sub.epoch,
+        'offset': known ? known.offset : offset,
+        'epoch': known ? known.epoch : sub.epoch,
         'recoverable': sub.recoverable || false,
         'subscribed': true
       };

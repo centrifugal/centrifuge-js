@@ -120,3 +120,56 @@ describe('WebtransportTransport._startReading protobuf', () => {
     expect(Date.now() - started).toBeLessThan(1000);
   }, 60000);
 });
+
+describe('WebtransportTransport.close', () => {
+  // A WebTransport whose stream writer closes as the test says.
+  const open = async (closeWriter: () => Promise<void>, write: () => Promise<void> = async () => { /* written */ }) => {
+    const session = {
+      closes: 0,
+      closed: new Promise<void>(() => { /* stays open */ }),
+      ready: Promise.resolve(),
+      createBidirectionalStream: async () => ({
+        readable: { getReader: () => ({ read: () => new Promise(() => { /* nothing comes */ }) }) },
+        writable: { getWriter: () => ({ write, close: closeWriter }) },
+      }),
+      close() { this.closes++; },
+    };
+    const transport = new WebtransportTransport('https://example.com/connection/webtransport', {
+      webtransport: function () { return session; },
+    });
+    await transport.initialize('json', { onOpen() { /* opened */ }, onClose() { /* closed */ }, onMessage() { /* message */ } });
+    return { transport, session };
+  };
+
+  it('closes the session after the data written is out', async () => {
+    let finish: () => void = () => { /* set below */ };
+    const { transport, session } = await open(() => new Promise<void>(resolve => { finish = resolve; }));
+    const closing = transport.close();
+    await Promise.resolve();
+    expect(session.closes).toBe(0);
+    finish();
+    await closing;
+    expect(session.closes).toBe(1);
+  });
+
+  it('closes the session when the stream failed', async () => {
+    const failed = async () => { throw new TypeError('the stream was reset'); };
+    const { transport, session } = await open(failed, failed);
+    await transport.send('{}');
+    await transport.close();
+    expect(session.closes).toBeGreaterThan(0);
+  });
+
+  it('closes the session on a dead network, where the stream never ends', async () => {
+    const { transport, session } = await open(() => new Promise<void>(() => { /* never */ }));
+    jest.useFakeTimers();
+    try {
+      const closing = transport.close();
+      await jest.advanceTimersByTimeAsync(5000);
+      await closing;
+      expect(session.closes).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

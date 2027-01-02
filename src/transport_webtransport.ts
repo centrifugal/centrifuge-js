@@ -1,5 +1,8 @@
 import { LineStreamBuffer, ReplyStreamBuffer } from './stream_buffer';
 
+// How long close() waits for the data written to go out, also on a slow network.
+const closeGrace = 5000;
+
 /** @internal */
 export class WebtransportTransport {
   private _transport: any;
@@ -129,10 +132,17 @@ export class WebtransportTransport {
   }
 
   async close() {
+    if (this._writer) {
+      // Lets the data written go out first, but the session must end also when the
+      // stream failed, or when it never ends because the network is dead.
+      let timeout: any;
+      await Promise.race([
+        this._writer.close().catch(() => { /* the stream failed or is closed already */ }),
+        new Promise(resolve => { timeout = setTimeout(resolve, closeGrace); }),
+      ]);
+      clearTimeout(timeout);
+    }
     try {
-      if (this._writer) {
-        await this._writer.close();
-      }
       this._transport.close();
     } catch (e) {
       // already closed.
